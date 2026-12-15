@@ -1,5 +1,6 @@
 package com.nordicftms.app;
 
+import com.ifit.glassos.ConsoleState;
 import com.ifit.glassos.WorkoutState;
 
 /**
@@ -16,6 +17,15 @@ final class WorkoutControlPolicy {
         ALREADY_RUNNING,
         /** State is unknown or not safe to start from: fail closed. */
         REJECT
+    }
+
+    enum SafetyKeyCheck {
+        /** Console reports a state that implies the safety key is in place. */
+        ALLOWED,
+        /** Console explicitly reports the safety key removed. */
+        KEY_REMOVED,
+        /** Console state unknown or not ready (locked, sleep, error, ...): fail closed. */
+        NOT_READY
     }
 
     enum StopPauseAction {
@@ -43,6 +53,32 @@ final class WorkoutControlPolicy {
             default:
                 // UNKNOWN, DMK, UNRECOGNIZED and anything added later.
                 return StartAction.REJECT;
+        }
+    }
+
+    /**
+     * Safety-key pre-check for remote Start/Resume, from a freshly read console state.
+     * GlassOS exposes no direct "key present" boolean; SAFETY_KEY_REMOVED is the explicit
+     * key-absent signal, and states that imply an operable console allow the start.
+     * Anything else fails closed. Stop/Pause never consults this check.
+     */
+    static SafetyKeyCheck checkSafetyKey(ConsoleState state) {
+        if (state == null) return SafetyKeyCheck.NOT_READY;
+        switch (state) {
+            case SAFETY_KEY_REMOVED:
+                return SafetyKeyCheck.KEY_REMOVED;
+            case IDLE:
+            case WORKOUT:
+            case PAUSED:
+            case WORKOUT_RESULTS:
+            case WARM_UP:
+            case COOL_DOWN:
+            case RESUME:
+                return SafetyKeyCheck.ALLOWED;
+            default:
+                // DISCONNECTED, CONSOLE_STATE_UNKNOWN, LOCKED, DEMO, SLEEP, ERROR,
+                // UNRECOGNIZED and anything added later.
+                return SafetyKeyCheck.NOT_READY;
         }
     }
 

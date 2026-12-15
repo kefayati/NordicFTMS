@@ -708,13 +708,33 @@ public class GrpcControlService {
         submitCommand("start_workout", callback, deadline -> {
             WorkoutServiceGrpc.WorkoutServiceBlockingStub stub = workoutStub;
             if (stub == null) return false;
-            WorkoutState state = stub.withDeadline(deadline).getWorkoutState(Empty.getDefaultInstance())
-                    .getWorkoutState();
             // Re-check permission at dispatch: the opt-in may have been turned off
             // while this command waited in the queue.
             if (stillPermitted != null && !stillPermitted.getAsBoolean()) {
                 logger.warn(appContext, "grpc_workout_start_revoked",
                         "Start/Resume aborted: permission revoked before dispatch");
+                return false;
+            }
+            WorkoutState state = stub.withDeadline(deadline).getWorkoutState(Empty.getDefaultInstance())
+                    .getWorkoutState();
+            // Safety-key pre-check last before dispatch, from a fresh console-state read
+            // (never a cached/streamed value, so it cannot be stale). Fails closed:
+            // key removed, unknown/not-ready state, or a failed read all abort the
+            // start. Stop/Pause does not consult this check.
+            ConsoleServiceGrpc.ConsoleServiceBlockingStub console = consoleStub;
+            if (console == null) {
+                logger.warn(appContext, "grpc_workout_start_safety_key",
+                        "Start/Resume aborted: console state unavailable for safety-key pre-check");
+                return false;
+            }
+            com.ifit.glassos.ConsoleState consoleState = console.withDeadline(deadline)
+                    .getConsoleState(Empty.getDefaultInstance()).getConsoleState();
+            WorkoutControlPolicy.SafetyKeyCheck safetyKey =
+                    WorkoutControlPolicy.checkSafetyKey(consoleState);
+            if (safetyKey != WorkoutControlPolicy.SafetyKeyCheck.ALLOWED) {
+                logger.warn(appContext, "grpc_workout_start_safety_key",
+                        "Start/Resume aborted: safety-key pre-check " + safetyKey
+                                + " (consoleState=" + consoleState + ")");
                 return false;
             }
             WorkoutControlPolicy.StartAction action = WorkoutControlPolicy.decideStartAction(state);
