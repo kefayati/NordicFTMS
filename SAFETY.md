@@ -5,7 +5,7 @@ NordicFTMS can control fitness equipment that has moving parts (belts, incline m
 ## Remote start/stop (experimental)
 
 - FTMS apps can request **Start/Resume** and **Stop/Pause** of the workout. A remote start can set the belt in motion without anyone touching the console.
-- This feature is **off by default**. It is enabled only by an explicit opt-in switch in the app ("Allow FTMS apps to start/stop the workout"). While it is off, these commands are rejected with FTMS result `0x05` (Control Not Permitted): the feature exists but is not permitted by the local setting.
+- This feature is **off by default**. It is enabled only by an explicit opt-in switch in the app ("Allow FTMS apps to start/stop the workout"), which shows a warning dialog that must be confirmed before the setting turns on; cancelling leaves it off. While it is off, these commands are rejected with FTMS result `0x05` (Control Not Permitted): the feature exists but is not permitted by the local setting.
 - Even when enabled, a client must first request control. Nothing starts automatically on boot or on connection.
 - Unknown or unsafe workout states, or an unavailable backend, cause the command to fail rather than guess.
 

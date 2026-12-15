@@ -8,6 +8,7 @@ import android.provider.Settings;
 import android.widget.Button;
 import android.widget.TextView;
 
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 
@@ -190,9 +191,37 @@ public class MainActivity extends AppCompatActivity implements NordicFtmsStatusS
             if (!buttonView.isPressed()) {
                 return;
             }
-            NordicFtmsPreferences.setRemoteStartStopEnabled(this, isChecked);
-            logger.info(this, "ui_toggle_remote_start_stop", "Remote start/stop set to " + isChecked);
+            if (isChecked) {
+                // Remote start is opt-in behind an explicit warning; the
+                // preference stays off until the dialog is confirmed.
+                remoteStartStopSwitch.setChecked(false);
+                showRemoteStartStopWarning();
+            } else {
+                setRemoteStartStopEnabled(false);
+            }
         });
+    }
+
+    private void showRemoteStartStopWarning() {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.remote_start_stop_warning_title)
+                .setMessage(R.string.remote_start_stop_warning_message)
+                .setNegativeButton(R.string.remote_start_stop_warning_cancel, (dialog, which) -> {
+                    logger.info(this, "ui_toggle_remote_start_stop",
+                            "Remote start/stop enable cancelled at warning dialog");
+                })
+                .setPositiveButton(R.string.remote_start_stop_warning_enable, (dialog, which) -> {
+                    remoteStartStopSwitch.setChecked(true);
+                    setRemoteStartStopEnabled(true);
+                })
+                .setOnCancelListener(dialog -> logger.info(this, "ui_toggle_remote_start_stop",
+                        "Remote start/stop enable dismissed at warning dialog"))
+                .show();
+    }
+
+    private void setRemoteStartStopEnabled(boolean enabled) {
+        NordicFtmsPreferences.setRemoteStartStopEnabled(this, enabled);
+        logger.info(this, "ui_toggle_remote_start_stop", "Remote start/stop set to " + enabled);
     }
 
     private void renderSnapshot(ServiceStatusSnapshot snapshot) {

@@ -2,4 +2,8 @@
     <string name="app_name">NordicFTMS</string>
     <string name="bluetooth_startup_status">Last Bluetooth startup: %1$s</string>
     <string name="bluetooth_startup_none">No attempt yet</string>
+    <string name="remote_start_stop_warning_title">Enable remote start/stop?</string>
+    <string name="remote_start_stop_warning_message">Connected FTMS apps will be able to start, pause, and stop the workout remotely. The belt may start moving without anyone touching the console.\n\nOnly enable this if the belt area is clear, children and pets cannot reach the machine, and the safety key is in place. Never leave the machine unattended while remote start is enabled. The safety key remains the emergency stop.</string>
+    <string name="remote_start_stop_warning_enable">Enable</string>
+    <string name="remote_start_stop_warning_cancel">Cancel</string>
 </resources>
