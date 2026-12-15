@@ -58,6 +58,7 @@ public class MainActivity extends AppCompatActivity implements NordicFtmsStatusS
     private Button openPowerTreadButton;
     private SwitchMaterial detailedTracingSwitch;
     private SwitchMaterial kickrRunSwitch;
+    private SwitchMaterial remoteStartStopSwitch;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -69,6 +70,7 @@ public class MainActivity extends AppCompatActivity implements NordicFtmsStatusS
 
         detailedTracingSwitch.setChecked(NordicFtmsPreferences.isDetailedTracingEnabled(this));
         kickrRunSwitch.setChecked(NordicFtmsPreferences.isKickrRunModeEnabled(this));
+        remoteStartStopSwitch.setChecked(NordicFtmsPreferences.isRemoteStartStopEnabled(this));
 
         renderSnapshot(NordicFtmsStatusStore.getInstance().getSnapshot());
     }
@@ -153,6 +155,7 @@ public class MainActivity extends AppCompatActivity implements NordicFtmsStatusS
         openPowerTreadButton = findViewById(R.id.open_powertread_button);
         detailedTracingSwitch = findViewById(R.id.detailed_tracing_switch);
         kickrRunSwitch = findViewById(R.id.kickr_run_switch);
+        remoteStartStopSwitch = findViewById(R.id.remote_start_stop_switch);
     }
 
     private void wireActions() {
@@ -181,6 +184,14 @@ public class MainActivity extends AppCompatActivity implements NordicFtmsStatusS
             NordicFtmsPreferences.setKickrRunModeEnabled(this, isChecked);
             logger.info(this, "ui_toggle_kickr_run", "Kickr Run mode set to " + isChecked);
             sendServiceAction(FTMSService.ACTION_PREFERENCES_CHANGED);
+        });
+
+        remoteStartStopSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (!buttonView.isPressed()) {
+                return;
+            }
+            NordicFtmsPreferences.setRemoteStartStopEnabled(this, isChecked);
+            logger.info(this, "ui_toggle_remote_start_stop", "Remote start/stop set to " + isChecked);
         });
     }
 

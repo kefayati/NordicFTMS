@@ -12,9 +12,12 @@ public final class NordicFtmsPreferences {
     static final String PREF_DETAILED_TRACING_ENABLED = "detailed_tracing_enabled";
     static final String PREF_DETAILED_TRACING_EXPIRES_AT_MS = "detailed_tracing_expires_at_ms";
     static final String PREF_KICKR_RUN_MODE_ENABLED = "kickr_run_mode_enabled";
+    static final String PREF_REMOTE_START_STOP_ENABLED = "remote_start_stop_enabled";
 
     public static final boolean DEFAULT_DETAILED_TRACING_ENABLED = false;
     public static final boolean DEFAULT_KICKR_RUN_MODE_ENABLED = true;
+    /** Remote workout start/stop from FTMS clients is opt-in; see SAFETY.md. */
+    public static final boolean DEFAULT_REMOTE_START_STOP_ENABLED = false;
 
     private static final DetailedTracingSession tracingSession = new DetailedTracingSession();
     private static Handler expiryHandler;
@@ -90,6 +93,20 @@ public final class NordicFtmsPreferences {
                 .putBoolean(PREF_KICKR_RUN_MODE_ENABLED, enabled)
                 .apply();
         syncStatusSnapshot(context);
+    }
+
+    public static boolean isRemoteStartStopEnabled(Context context) {
+        return getSharedPreferences(context).getBoolean(
+                PREF_REMOTE_START_STOP_ENABLED,
+                DEFAULT_REMOTE_START_STOP_ENABLED
+        );
+    }
+
+    public static void setRemoteStartStopEnabled(Context context, boolean enabled) {
+        getSharedPreferences(context)
+                .edit()
+                .putBoolean(PREF_REMOTE_START_STOP_ENABLED, enabled)
+                .apply();
     }
 
     public static boolean wasBluetoothPermissionRequested(Context context) {

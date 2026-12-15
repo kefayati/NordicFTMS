@@ -23,6 +23,7 @@ import com.ifit.glassos.SpeedServiceGrpc;
 import com.ifit.glassos.WattsData;
 import com.ifit.glassos.WattsServiceGrpc;
 import com.ifit.glassos.WorkoutServiceGrpc;
+import com.ifit.glassos.WorkoutState;
 import com.ifit.glassos.WorkoutStateResponse;
 
 import java.io.InputStream;
@@ -64,7 +65,7 @@ public class GrpcControlService {
         void onGrpcBackendUnavailable(String source, Throwable error);
     }
 
-    interface SpeedCommandCallback {
+    interface CommandCallback {
         void onResult(boolean accepted);
     }
 
@@ -633,7 +634,7 @@ public class GrpcControlService {
         setSpeed(kph, null);
     }
 
-    void setSpeed(double kph, SpeedCommandCallback callback) {
+    void setSpeed(double kph, CommandCallback callback) {
         long generation = activeGeneration;
         if (!connected) {
             if (callback != null) callback.onResult(false);
@@ -650,7 +651,7 @@ public class GrpcControlService {
     }
 
     private void executeSpeedCommand(double kph, Deadline deadline, long generation,
-            SpeedCommandCallback callback) {
+            CommandCallback callback) {
         SpeedServiceGrpc.SpeedServiceBlockingStub stub = speedStub;
         boolean accepted = false;
         try {
@@ -678,33 +679,126 @@ public class GrpcControlService {
     }
 
     public void setIncline(double percent) {
+        setIncline(percent, null);
+    }
+
+    /** Sets the incline and reports whether GlassOS accepted it. */
+    void setIncline(double percent, CommandCallback callback) {
+        submitCommand("set_incline", callback, deadline -> {
+            InclineServiceGrpc.InclineServiceBlockingStub stub = inclineStub;
+            if (stub == null) return false;
+            SetInclineRequest req = SetInclineRequest.newBuilder().setPercent(percent).build();
+            long sentAtMs = android.os.SystemClock.elapsedRealtime();
+            Result result = stub.withDeadline(deadline).setIncline(req);
+            long rttMs = android.os.SystemClock.elapsedRealtime() - sentAtMs;
+            logger.info(appContext, "grpc_set_incline", "SetIncline(" + percent + "%) -> success=" + result.getSuccess());
+            logger.trace(appContext, "grpc_set_incline_rtt",
+                    String.format(java.util.Locale.US,
+                            "percent=%.2f%% success=%s rttMs=%d",
+                            percent, result.getSuccess(), rttMs));
+            return result.getSuccess();
+        });
+    }
+
+    /**
+     * Starts a new workout or resumes a paused one, depending on the current workout state.
+     * Fails closed when the state cannot be determined or is not safe to start from.
+     */
+    void startOrResumeWorkout(CommandCallback callback) {
+        submitCommand("start_workout", callback, deadline -> {
+            WorkoutServiceGrpc.WorkoutServiceBlockingStub stub = workoutStub;
+            if (stub == null) return false;
+            WorkoutState state = stub.withDeadline(deadline).getWorkoutState(Empty.getDefaultInstance())
+                    .getWorkoutState();
+            WorkoutControlPolicy.StartAction action = WorkoutControlPolicy.decideStartAction(state);
+            logger.info(appContext, "grpc_workout_start_state",
+                    "Start/Resume requested; workoutState=" + state + " action=" + action);
+            boolean success;
+            switch (action) {
+                case RESUME:
+                    success = stub.withDeadline(deadline).resume(Empty.getDefaultInstance()).getSuccess();
+                    break;
+                case START_NEW:
+                    success = stub.withDeadline(deadline).startNewWorkout(Empty.getDefaultInstance())
+                            .getResult().getSuccess();
+                    break;
+                case ALREADY_RUNNING:
+                    success = true;
+                    break;
+                default:
+                    success = false;
+                    break;
+            }
+            logger.info(appContext, "grpc_workout_start",
+                    "Start/Resume from " + state + " -> action=" + action + " success=" + success);
+            return success;
+        });
+    }
+
+    void pauseWorkout(CommandCallback callback) {
+        submitCommand("pause_workout", callback, deadline -> {
+            WorkoutServiceGrpc.WorkoutServiceBlockingStub stub = workoutStub;
+            if (stub == null) return false;
+            boolean success = stub.withDeadline(deadline).pause(Empty.getDefaultInstance()).getSuccess();
+            logger.info(appContext, "grpc_workout_pause", "Pause -> success=" + success);
+            return success;
+        });
+    }
+
+    /** Stop is attempted regardless of the reported workout state. */
+    void stopWorkout(CommandCallback callback) {
+        submitCommand("stop_workout", callback, deadline -> {
+            WorkoutServiceGrpc.WorkoutServiceBlockingStub stub = workoutStub;
+            if (stub == null) return false;
+            boolean success = stub.withDeadline(deadline).stop(Empty.getDefaultInstance()).getSuccess();
+            logger.info(appContext, "grpc_workout_stop", "Stop -> success=" + success);
+            return success;
+        });
+    }
+
+    private interface CommandBody {
+        /** Runs the RPC(s) using the given deadline and returns whether the command succeeded. */
+        boolean run(Deadline deadline) throws Exception;
+    }
+
+    private void submitCommand(String name, CommandCallback callback, CommandBody body) {
+        long generation = activeGeneration;
         if (!connected) {
+            if (callback != null) callback.onResult(false);
             return;
         }
 
-        long generation = activeGeneration;
-        callbackExecutor.execute(() -> {
-            try {
-                if (generation != activeGeneration || !connected || inclineStub == null) {
-                    return;
-                }
-                SetInclineRequest req = SetInclineRequest.newBuilder().setPercent(percent).build();
-                long sentAtMs = android.os.SystemClock.elapsedRealtime();
-                Result result = inclineStub
-                        .withDeadlineAfter(3, TimeUnit.SECONDS)
-                        .setIncline(req);
-                long rttMs = android.os.SystemClock.elapsedRealtime() - sentAtMs;
-                logger.info(appContext, "grpc_set_incline", "SetIncline(" + percent + "%) -> success=" + result.getSuccess());
-                logger.trace(appContext, "grpc_set_incline_rtt",
-                        String.format(java.util.Locale.US,
-                                "percent=%.2f%% success=%s rttMs=%d",
-                                percent, result.getSuccess(), rttMs));
-            } catch (StatusRuntimeException e) {
-                handleCommandFailure("set_incline", "grpc_set_incline_failed", "SetIncline failed", e, generation);
-            } catch (Exception e) {
-                logger.error(appContext, "grpc_set_incline_error", "SetIncline error", e);
+        // The deadline includes time spent in the command queue when a result is awaited.
+        Deadline deadline = callback != null ? Deadline.after(3, TimeUnit.SECONDS) : null;
+        try {
+            callbackExecutor.execute(() -> executeCommand(name, deadline, generation, callback, body));
+        } catch (RejectedExecutionException e) {
+            if (callback != null) callback.onResult(false);
+        }
+    }
+
+    private void executeCommand(String name, Deadline deadline, long generation,
+            CommandCallback callback, CommandBody body) {
+        boolean accepted = false;
+        try {
+            if (connected && generation == activeGeneration
+                    && (deadline == null || !deadline.isExpired())) {
+                Deadline effectiveDeadline = deadline != null ? deadline : Deadline.after(3, TimeUnit.SECONDS);
+                accepted = body.run(effectiveDeadline);
             }
-        });
+        } catch (StatusRuntimeException e) {
+            if (callback != null && e.getStatus().getCode() == Status.Code.DEADLINE_EXCEEDED) {
+                // GlassOS may have applied the request. Report failure without replaying it
+                // or closing the client transports before they can deliver the result.
+                logger.warn(appContext, "grpc_" + name + "_timeout", name + " timed out; physical outcome unknown", e);
+            } else {
+                handleCommandFailure(name, "grpc_" + name + "_failed", name + " failed", e, generation);
+            }
+        } catch (Exception e) {
+            logger.error(appContext, "grpc_" + name + "_error", name + " error", e);
+        } finally {
+            if (callback != null) callback.onResult(accepted && generation == activeGeneration);
+        }
     }
 
     public void setResistance(double resistance) {
