@@ -1422,12 +1422,20 @@ public class FTMSService extends Service implements GrpcControlService.BackendUn
                     finishFtmsAsyncWrite(device, generation, request, opcode, RESULT_OPERATION_FAILED);
                 } else {
                     double inclination = readInt16LE(value, 1) / 10.0;
-                    logger.info(this, "set_target_incline", "Set target inclination: " + inclination + "% (via gRPC)");
-                    setFtmsTargetIncline(inclination);
-                    if (dirconServer != null) {
-                        dirconServer.setFtmsTargetIncline(inclination);
+                    if (inclination < getMinInclinePercent() || inclination > getMaxInclinePercent()) {
+                        finishFtmsAsyncWrite(device, generation, request, opcode, RESULT_INVALID_PARAMETER);
+                        break;
                     }
-                    backend.setIncline(inclination, finish);
+                    logger.info(this, "set_target_incline", "Set target inclination: " + inclination + "% (via gRPC)");
+                    backend.setIncline(inclination, accepted -> {
+                        if (accepted) {
+                            setFtmsTargetIncline(inclination);
+                            if (dirconServer != null) {
+                                dirconServer.setFtmsTargetIncline(inclination);
+                            }
+                        }
+                        finish.onResult(accepted);
+                    });
                 }
                 break;
 
@@ -1446,17 +1454,16 @@ public class FTMSService extends Service implements GrpcControlService.BackendUn
                     finishFtmsAsyncWrite(device, generation, request, opcode, RESULT_OPERATION_FAILED);
                 } else {
                     logger.info(this, "remote_start_resume", "Start/Resume requested (via gRPC)");
-                    backend.startOrResumeWorkout(finish);
+                    backend.startOrResumeWorkout(() -> NordicFtmsPreferences.isRemoteStartStopEnabled(this) && controlGranted, finish);
                 }
                 break;
 
             case OP_STOP_PAUSE:
-                // Same permission semantics as Start/Resume: disabled by default means 0x05.
-                if (!NordicFtmsPreferences.isRemoteStartStopEnabled(this) || !controlGranted) {
+                // Stop/Pause are fail-safe: allowed whenever control is granted, even if
+                // remote start is disabled, so a client can always stop the belt.
+                if (!controlGranted) {
                     logger.warn(this, "remote_stop_rejected",
-                            "Stop/Pause rejected: remoteStartStopEnabled="
-                                    + NordicFtmsPreferences.isRemoteStartStopEnabled(this)
-                                    + " controlGranted=" + controlGranted);
+                            "Stop/Pause rejected: controlGranted=" + controlGranted);
                     finishFtmsAsyncWrite(device, generation, request, opcode, RESULT_CONTROL_NOT_PERMITTED);
                     break;
                 }

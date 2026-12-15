@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The remote-start opt-in must not carry over via backup/restore without
+     the warning dialog being shown again on the new device. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="nordicftms.xml" />
+</full-backup-content>

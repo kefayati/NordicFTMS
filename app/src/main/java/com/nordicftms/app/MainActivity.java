@@ -60,6 +60,7 @@ public class MainActivity extends AppCompatActivity implements NordicFtmsStatusS
     private SwitchMaterial detailedTracingSwitch;
     private SwitchMaterial kickrRunSwitch;
     private SwitchMaterial remoteStartStopSwitch;
+    private boolean suppressRemoteStartStopListener;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -71,7 +72,7 @@ public class MainActivity extends AppCompatActivity implements NordicFtmsStatusS
 
         detailedTracingSwitch.setChecked(NordicFtmsPreferences.isDetailedTracingEnabled(this));
         kickrRunSwitch.setChecked(NordicFtmsPreferences.isKickrRunModeEnabled(this));
-        remoteStartStopSwitch.setChecked(NordicFtmsPreferences.isRemoteStartStopEnabled(this));
+        setRemoteStartStopSwitchChecked(NordicFtmsPreferences.isRemoteStartStopEnabled(this));
 
         renderSnapshot(NordicFtmsStatusStore.getInstance().getSnapshot());
     }
@@ -188,13 +189,13 @@ public class MainActivity extends AppCompatActivity implements NordicFtmsStatusS
         });
 
         remoteStartStopSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
-            if (!buttonView.isPressed()) {
+            if (suppressRemoteStartStopListener) {
                 return;
             }
             if (isChecked) {
                 // Remote start is opt-in behind an explicit warning; the
                 // preference stays off until the dialog is confirmed.
-                remoteStartStopSwitch.setChecked(false);
+                setRemoteStartStopSwitchChecked(false);
                 showRemoteStartStopWarning();
             } else {
                 setRemoteStartStopEnabled(false);
@@ -211,12 +212,21 @@ public class MainActivity extends AppCompatActivity implements NordicFtmsStatusS
                             "Remote start/stop enable cancelled at warning dialog");
                 })
                 .setPositiveButton(R.string.remote_start_stop_warning_enable, (dialog, which) -> {
-                    remoteStartStopSwitch.setChecked(true);
+                    setRemoteStartStopSwitchChecked(true);
                     setRemoteStartStopEnabled(true);
                 })
                 .setOnCancelListener(dialog -> logger.info(this, "ui_toggle_remote_start_stop",
                         "Remote start/stop enable dismissed at warning dialog"))
                 .show();
+    }
+
+    private void setRemoteStartStopSwitchChecked(boolean checked) {
+        suppressRemoteStartStopListener = true;
+        try {
+            remoteStartStopSwitch.setChecked(checked);
+        } finally {
+            suppressRemoteStartStopListener = false;
+        }
     }
 
     private void setRemoteStartStopEnabled(boolean enabled) {

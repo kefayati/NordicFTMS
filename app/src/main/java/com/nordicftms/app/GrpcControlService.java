@@ -704,12 +704,19 @@ public class GrpcControlService {
      * Starts a new workout or resumes a paused one, depending on the current workout state.
      * Fails closed when the state cannot be determined or is not safe to start from.
      */
-    void startOrResumeWorkout(CommandCallback callback) {
+    void startOrResumeWorkout(java.util.function.BooleanSupplier stillPermitted, CommandCallback callback) {
         submitCommand("start_workout", callback, deadline -> {
             WorkoutServiceGrpc.WorkoutServiceBlockingStub stub = workoutStub;
             if (stub == null) return false;
             WorkoutState state = stub.withDeadline(deadline).getWorkoutState(Empty.getDefaultInstance())
                     .getWorkoutState();
+            // Re-check permission at dispatch: the opt-in may have been turned off
+            // while this command waited in the queue.
+            if (stillPermitted != null && !stillPermitted.getAsBoolean()) {
+                logger.warn(appContext, "grpc_workout_start_revoked",
+                        "Start/Resume aborted: permission revoked before dispatch");
+                return false;
+            }
             WorkoutControlPolicy.StartAction action = WorkoutControlPolicy.decideStartAction(state);
             logger.info(appContext, "grpc_workout_start_state",
                     "Start/Resume requested; workoutState=" + state + " action=" + action);

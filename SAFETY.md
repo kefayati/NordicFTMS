@@ -23,3 +23,19 @@ The console controls and the **safety key remain the stop of record**. Do not re
 ## Disclaimer
 
 This software is experimental and provided **as is, without warranty** of any kind, as stated in the GNU General Public License v3.0 (see [LICENSE](LICENSE)), which continues to apply in full. Use it at your own risk. This project is not affiliated with, endorsed by, or sponsored by NordicTrack or iFIT.
+
+## Additional notes
+
+- Stop and Pause are always accepted from a client that holds control, even
+  when remote start is disabled, so a connected app can always stop the belt.
+  Only Start/Resume requires the opt-in.
+- Start from idle and Resume from paused can move the belt, possibly at a
+  previously set speed. Treat every remote start as belt movement.
+- A failed or timed-out result does not guarantee the command had no physical
+  effect; the console may have applied it after the deadline. Verify belt
+  state on the console.
+- FTMS control is not authenticated: any Bluetooth client in range that
+  connects and requests control can send commands. Enable remote start only
+  in an environment where that is acceptable, and turn it off when not in use.
+- The DIRCON transport does not implement Start/Stop/Pause; those opcodes
+  return Not Supported there.
