@@ -1,0 +1,25 @@
+# Safety
+
+NordicFTMS can control fitness equipment that has moving parts (belts, incline motors, resistance). Read this before using any control feature.
+
+## Remote start/stop (experimental)
+
+- FTMS apps can request **Start/Resume** and **Stop/Pause** of the workout. A remote start can set the belt in motion without anyone touching the console.
+- This feature is **off by default**. It is enabled only by an explicit opt-in switch in the app ("Allow FTMS apps to start/stop the workout"). While it is off, these commands are rejected with FTMS result `0x05` (Control Not Permitted): the feature exists but is not permitted by the local setting.
+- Even when enabled, a client must first request control. Nothing starts automatically on boot or on connection.
+- Unknown or unsafe workout states, or an unavailable backend, cause the command to fail rather than guess.
+
+## Safety key and console
+
+The console controls and the **safety key remain the stop of record**. Do not rely on a Bluetooth or network command to stop the machine in an emergency. Always wear the safety key clip when the belt can move.
+
+## Precautions
+
+- Keep the belt area and surroundings clear before enabling remote start/stop or starting a workout.
+- Do not leave the equipment unattended while remote start/stop is enabled. Keep children and pets away.
+- Turn the option off when you are not actively using an app that needs it.
+- Incline and start/stop behavior has not yet been verified on all hardware; hardware verification is pending.
+
+## Disclaimer
+
+This software is experimental and provided **as is, without warranty** of any kind, as stated in the GNU General Public License v3.0 (see [LICENSE](LICENSE)), which continues to apply in full. Use it at your own risk. This project is not affiliated with, endorsed by, or sponsored by NordicTrack or iFIT.
