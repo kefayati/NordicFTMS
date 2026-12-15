@@ -270,6 +270,13 @@
             android:layout_marginTop="8dp"
             android:text="Use Kickr Run impersonation mode for treadmill apps" />
 
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:id="@+id/remote_start_stop_switch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Allow FTMS apps to start/stop the workout (remote start/stop — off by default; ensure belt area is clear)" />
+
         <Button
             android:id="@+id/grant_permission_button"
             android:layout_width="match_parent"

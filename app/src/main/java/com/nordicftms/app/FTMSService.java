@@ -69,11 +69,14 @@ public class FTMSService extends Service implements GrpcControlService.BackendUn
     private static final byte OP_SET_TARGET_SPEED = 0x02;
     private static final byte OP_SET_TARGET_INCLINATION = 0x03;
     private static final byte OP_SET_TARGET_RESISTANCE = 0x04;
+    private static final byte OP_START_RESUME = 0x07;
+    private static final byte OP_STOP_PAUSE = 0x08;
     private static final byte OP_RESPONSE_CODE = (byte) 0x80;
 
     // Result codes
     private static final byte RESULT_SUCCESS = 0x01;
     private static final byte RESULT_NOT_SUPPORTED = 0x02;
+    private static final byte RESULT_INVALID_PARAMETER = 0x03;
     private static final byte RESULT_OPERATION_FAILED = 0x04;
     private static final byte RESULT_CONTROL_NOT_PERMITTED = 0x05;
     private static final int GATT_PROCEDURE_ALREADY_IN_PROGRESS = 0x80;
@@ -95,7 +98,7 @@ public class FTMSService extends Service implements GrpcControlService.BackendUn
     // Outgoing values and their completion callbacks are serialized on handler.
     private final GattNotificationQueue<BluetoothDevice> notificationQueue = new GattNotificationQueue<>();
     private final Set<BluetoothDevice> rscProceduresInProgress = new CopyOnWriteArraySet<>();
-    private final ConcurrentHashMap<BluetoothDevice, Object> pendingSpeedWrites = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<BluetoothDevice, Object> pendingAsyncWrites = new ConcurrentHashMap<>();
     private Runnable notificationTimeoutRunnable;
     private final Object startupLock = new Object();
     private final GattServiceRegistrationCoordinator gattRegistrationCoordinator =
@@ -1112,7 +1115,7 @@ public class FTMSService extends Service implements GrpcControlService.BackendUn
                 logger.info(FTMSService.this, "ble_device_disconnected", "Device disconnected: " + safeDeviceLabel(device));
                 subscriptions.remove(device);
                 rscProceduresInProgress.remove(device);
-                pendingSpeedWrites.remove(device);
+                pendingAsyncWrites.remove(device);
                 handler.post(() -> {
                     if (!gattRegistrationCoordinator.isCurrent(generation)) return;
                     if (notificationQueue.remove(device)) cancelNotificationTimeout();
@@ -1213,14 +1216,14 @@ public class FTMSService extends Service implements GrpcControlService.BackendUn
             if (characteristic.getUuid().equals(RunningSpeedCadence.CONTROL_POINT_UUID)) {
                 handleRscControlPointWrite(device, requestId, preparedWrite, responseNeeded, offset, value);
             } else if (characteristic.getUuid().equals(CONTROL_POINT_UUID)) {
-                if (pendingSpeedWrites.containsKey(device)) {
+                if (pendingAsyncWrites.containsKey(device)) {
                     if (responseNeeded) {
                         sendGattResponseSafely(device, requestId, GATT_PROCEDURE_ALREADY_IN_PROGRESS, 0, null);
                     }
                     return;
                 }
-                if (value != null && value.length > 0 && value[0] == OP_SET_TARGET_SPEED) {
-                    handleFtmsSpeedWrite(device, requestId, responseNeeded, value, generation);
+                if (value != null && value.length > 0 && isAsyncControlOpcode(value[0])) {
+                    handleFtmsAsyncWrite(device, requestId, responseNeeded, value, generation);
                     return;
                 }
                 byte[] response = handleControlPoint(value);
@@ -1367,10 +1370,19 @@ public class FTMSService extends Service implements GrpcControlService.BackendUn
 
     // --- Control Point ---
 
-    private void handleFtmsSpeedWrite(BluetoothDevice device, int requestId, boolean responseNeeded,
+    private static boolean isAsyncControlOpcode(byte opcode) {
+        return opcode == OP_SET_TARGET_SPEED || opcode == OP_SET_TARGET_INCLINATION
+                || opcode == OP_START_RESUME || opcode == OP_STOP_PAUSE;
+    }
+
+    /**
+     * Handles control point writes whose result depends on a backend call. The GATT write is
+     * acknowledged immediately and the control point indication carries the final result.
+     */
+    private void handleFtmsAsyncWrite(BluetoothDevice device, int requestId, boolean responseNeeded,
             byte[] value, long generation) {
         Object request = new Object();
-        if (pendingSpeedWrites.putIfAbsent(device, request) != null) {
+        if (pendingAsyncWrites.putIfAbsent(device, request) != null) {
             if (responseNeeded) {
                 sendGattResponseSafely(device, requestId, GATT_PROCEDURE_ALREADY_IN_PROGRESS, 0, null);
             }
@@ -1380,26 +1392,111 @@ public class FTMSService extends Service implements GrpcControlService.BackendUn
             sendGattResponseSafely(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null);
         }
 
+        byte opcode = value[0];
+        logger.info(this, "control_point_opcode", "Control Point opcode: 0x" + String.format("%02X", opcode));
         GrpcControlService backend = grpc;
-        if (!controlGranted) {
-            finishFtmsSpeedWrite(device, generation, request, RESULT_CONTROL_NOT_PERMITTED);
-        } else if (value.length < 3) {
-            finishFtmsSpeedWrite(device, generation, request, RESULT_NOT_SUPPORTED);
-        } else if (backend == null) {
-            finishFtmsSpeedWrite(device, generation, request, RESULT_OPERATION_FAILED);
-        } else {
-            double speedKmh = readUint16LE(value, 1) / 100.0;
-            logger.info(this, "set_target_speed", "Set target speed: " + speedKmh + " km/h (via gRPC)");
-            backend.setSpeed(speedKmh, accepted -> finishFtmsSpeedWrite(device, generation, request,
-                    accepted ? RESULT_SUCCESS : RESULT_OPERATION_FAILED));
+        GrpcControlService.CommandCallback finish = accepted -> finishFtmsAsyncWrite(device, generation,
+                request, opcode, accepted ? RESULT_SUCCESS : RESULT_OPERATION_FAILED);
+
+        switch (opcode) {
+            case OP_SET_TARGET_SPEED:
+                if (!controlGranted) {
+                    finishFtmsAsyncWrite(device, generation, request, opcode, RESULT_CONTROL_NOT_PERMITTED);
+                } else if (value.length < 3) {
+                    finishFtmsAsyncWrite(device, generation, request, opcode, RESULT_NOT_SUPPORTED);
+                } else if (backend == null) {
+                    finishFtmsAsyncWrite(device, generation, request, opcode, RESULT_OPERATION_FAILED);
+                } else {
+                    double speedKmh = readUint16LE(value, 1) / 100.0;
+                    logger.info(this, "set_target_speed", "Set target speed: " + speedKmh + " km/h (via gRPC)");
+                    backend.setSpeed(speedKmh, finish);
+                }
+                break;
+
+            case OP_SET_TARGET_INCLINATION:
+                if (!controlGranted) {
+                    finishFtmsAsyncWrite(device, generation, request, opcode, RESULT_CONTROL_NOT_PERMITTED);
+                } else if (value.length != 3) {
+                    finishFtmsAsyncWrite(device, generation, request, opcode, RESULT_INVALID_PARAMETER);
+                } else if (backend == null) {
+                    finishFtmsAsyncWrite(device, generation, request, opcode, RESULT_OPERATION_FAILED);
+                } else {
+                    double inclination = readInt16LE(value, 1) / 10.0;
+                    if (inclination < getMinInclinePercent() || inclination > getMaxInclinePercent()) {
+                        finishFtmsAsyncWrite(device, generation, request, opcode, RESULT_INVALID_PARAMETER);
+                        break;
+                    }
+                    logger.info(this, "set_target_incline", "Set target inclination: " + inclination + "% (via gRPC)");
+                    backend.setIncline(inclination, accepted -> {
+                        if (accepted) {
+                            setFtmsTargetIncline(inclination);
+                            if (dirconServer != null) {
+                                dirconServer.setFtmsTargetIncline(inclination);
+                            }
+                        }
+                        finish.onResult(accepted);
+                    });
+                }
+                break;
+
+            case OP_START_RESUME:
+                // RESULT_CONTROL_NOT_PERMITTED is also used when the feature exists but is
+                // disabled by the local "remote start/stop" setting (off by default, see SAFETY.md).
+                if (!NordicFtmsPreferences.isRemoteStartStopEnabled(this) || !controlGranted) {
+                    logger.warn(this, "remote_start_rejected",
+                            "Start/Resume rejected: remoteStartStopEnabled="
+                                    + NordicFtmsPreferences.isRemoteStartStopEnabled(this)
+                                    + " controlGranted=" + controlGranted);
+                    finishFtmsAsyncWrite(device, generation, request, opcode, RESULT_CONTROL_NOT_PERMITTED);
+                } else if (value.length != 1) {
+                    finishFtmsAsyncWrite(device, generation, request, opcode, RESULT_INVALID_PARAMETER);
+                } else if (backend == null) {
+                    finishFtmsAsyncWrite(device, generation, request, opcode, RESULT_OPERATION_FAILED);
+                } else {
+                    logger.info(this, "remote_start_resume", "Start/Resume requested (via gRPC)");
+                    backend.startOrResumeWorkout(() -> NordicFtmsPreferences.isRemoteStartStopEnabled(this) && controlGranted, finish);
+                }
+                break;
+
+            case OP_STOP_PAUSE:
+                // Stop/Pause are fail-safe: allowed whenever control is granted, even if
+                // remote start is disabled, so a client can always stop the belt.
+                if (!controlGranted) {
+                    logger.warn(this, "remote_stop_rejected",
+                            "Stop/Pause rejected: controlGranted=" + controlGranted);
+                    finishFtmsAsyncWrite(device, generation, request, opcode, RESULT_CONTROL_NOT_PERMITTED);
+                    break;
+                }
+                WorkoutControlPolicy.StopPauseAction stopPause = WorkoutControlPolicy.parseStopPause(value);
+                if (stopPause == WorkoutControlPolicy.StopPauseAction.INVALID) {
+                    logger.warn(this, "remote_stop_pause_invalid", "Stop/Pause with missing or invalid parameter");
+                    finishFtmsAsyncWrite(device, generation, request, opcode, RESULT_INVALID_PARAMETER);
+                } else if (backend == null) {
+                    finishFtmsAsyncWrite(device, generation, request, opcode, RESULT_OPERATION_FAILED);
+                } else if (stopPause == WorkoutControlPolicy.StopPauseAction.STOP) {
+                    logger.info(this, "remote_stop", "Stop requested (via gRPC)");
+                    backend.stopWorkout(finish);
+                } else {
+                    logger.info(this, "remote_pause", "Pause requested (via gRPC)");
+                    backend.pauseWorkout(finish);
+                }
+                break;
+
+            default:
+                finishFtmsAsyncWrite(device, generation, request, opcode, RESULT_NOT_SUPPORTED);
+                break;
         }
     }
 
-    private void finishFtmsSpeedWrite(BluetoothDevice device, long generation, Object request, byte result) {
+    private void finishFtmsAsyncWrite(BluetoothDevice device, long generation, Object request,
+            byte opcode, byte result) {
+        logger.info(this, "control_point_result",
+                "Control Point opcode 0x" + String.format("%02X", opcode) + " -> result 0x"
+                        + String.format("%02X", result));
         handler.post(() -> {
             if (!gattRegistrationCoordinator.isCurrent(generation)
-                    || !pendingSpeedWrites.remove(device, request)) return;
-            byte[] response = {OP_RESPONSE_CODE, OP_SET_TARGET_SPEED, result};
+                    || !pendingAsyncWrites.remove(device, request)) return;
+            byte[] response = {OP_RESPONSE_CODE, opcode, result};
             notificationQueue.enqueue(device, CONTROL_POINT_UUID, response, true);
             drainNotificationQueue();
         });
@@ -1423,25 +1520,6 @@ public class FTMSService extends Service implements GrpcControlService.BackendUn
                 controlGranted = false;
                 logger.info(this, "control_reset", "Reset received");
                 return new byte[]{OP_RESPONSE_CODE, opcode, RESULT_SUCCESS};
-
-            case OP_SET_TARGET_INCLINATION:
-                if (!controlGranted) {
-                    return new byte[]{OP_RESPONSE_CODE, opcode, RESULT_CONTROL_NOT_PERMITTED};
-                }
-                if (value.length >= 3) {
-                    int inclRaw = readInt16LE(value, 1);
-                    double inclination = inclRaw / 10.0;
-                    logger.info(this, "set_target_incline", "Set target inclination: " + inclination + "% (via gRPC)");
-                    setFtmsTargetIncline(inclination);
-                    if (dirconServer != null) {
-                        dirconServer.setFtmsTargetIncline(inclination);
-                    }
-                    if (grpc != null) {
-                        grpc.setIncline(inclination);
-                    }
-                    return new byte[]{OP_RESPONSE_CODE, opcode, RESULT_SUCCESS};
-                }
-                return new byte[]{OP_RESPONSE_CODE, opcode, RESULT_NOT_SUPPORTED};
 
             case OP_SET_TARGET_RESISTANCE:
                 if (!controlGranted) {
@@ -1917,7 +1995,7 @@ public class FTMSService extends Service implements GrpcControlService.BackendUn
         notificationQueue.clear();
         subscriptions.clear();
         rscProceduresInProgress.clear();
-        pendingSpeedWrites.clear();
+        pendingAsyncWrites.clear();
         gattRegistrationCoordinator.invalidate();
         gattServicesToRegister.clear();
 
@@ -2034,7 +2112,7 @@ public class FTMSService extends Service implements GrpcControlService.BackendUn
                 notificationTimeoutRunnable = () -> {
                     notificationQueue.remove(device);
                     rscProceduresInProgress.remove(device);
-                    pendingSpeedWrites.remove(device);
+                    pendingAsyncWrites.remove(device);
                     subscriptions.remove(device);
                     logger.warn(this, "ble_notification_timeout", "Timed out sending to " + safeDeviceLabel(device));
                     try {

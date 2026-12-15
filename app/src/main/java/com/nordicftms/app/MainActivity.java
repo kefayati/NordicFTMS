@@ -8,6 +8,7 @@ import android.provider.Settings;
 import android.widget.Button;
 import android.widget.TextView;
 
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 
@@ -58,6 +59,8 @@ public class MainActivity extends AppCompatActivity implements NordicFtmsStatusS
     private Button openPowerTreadButton;
     private SwitchMaterial detailedTracingSwitch;
     private SwitchMaterial kickrRunSwitch;
+    private SwitchMaterial remoteStartStopSwitch;
+    private boolean suppressRemoteStartStopListener;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -69,6 +72,7 @@ public class MainActivity extends AppCompatActivity implements NordicFtmsStatusS
 
         detailedTracingSwitch.setChecked(NordicFtmsPreferences.isDetailedTracingEnabled(this));
         kickrRunSwitch.setChecked(NordicFtmsPreferences.isKickrRunModeEnabled(this));
+        setRemoteStartStopSwitchChecked(NordicFtmsPreferences.isRemoteStartStopEnabled(this));
 
         renderSnapshot(NordicFtmsStatusStore.getInstance().getSnapshot());
     }
@@ -153,6 +157,7 @@ public class MainActivity extends AppCompatActivity implements NordicFtmsStatusS
         openPowerTreadButton = findViewById(R.id.open_powertread_button);
         detailedTracingSwitch = findViewById(R.id.detailed_tracing_switch);
         kickrRunSwitch = findViewById(R.id.kickr_run_switch);
+        remoteStartStopSwitch = findViewById(R.id.remote_start_stop_switch);
     }
 
     private void wireActions() {
@@ -182,6 +187,51 @@ public class MainActivity extends AppCompatActivity implements NordicFtmsStatusS
             logger.info(this, "ui_toggle_kickr_run", "Kickr Run mode set to " + isChecked);
             sendServiceAction(FTMSService.ACTION_PREFERENCES_CHANGED);
         });
+
+        remoteStartStopSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (suppressRemoteStartStopListener) {
+                return;
+            }
+            if (isChecked) {
+                // Remote start is opt-in behind an explicit warning; the
+                // preference stays off until the dialog is confirmed.
+                setRemoteStartStopSwitchChecked(false);
+                showRemoteStartStopWarning();
+            } else {
+                setRemoteStartStopEnabled(false);
+            }
+        });
+    }
+
+    private void showRemoteStartStopWarning() {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.remote_start_stop_warning_title)
+                .setMessage(R.string.remote_start_stop_warning_message)
+                .setNegativeButton(R.string.remote_start_stop_warning_cancel, (dialog, which) -> {
+                    logger.info(this, "ui_toggle_remote_start_stop",
+                            "Remote start/stop enable cancelled at warning dialog");
+                })
+                .setPositiveButton(R.string.remote_start_stop_warning_enable, (dialog, which) -> {
+                    setRemoteStartStopSwitchChecked(true);
+                    setRemoteStartStopEnabled(true);
+                })
+                .setOnCancelListener(dialog -> logger.info(this, "ui_toggle_remote_start_stop",
+                        "Remote start/stop enable dismissed at warning dialog"))
+                .show();
+    }
+
+    private void setRemoteStartStopSwitchChecked(boolean checked) {
+        suppressRemoteStartStopListener = true;
+        try {
+            remoteStartStopSwitch.setChecked(checked);
+        } finally {
+            suppressRemoteStartStopListener = false;
+        }
+    }
+
+    private void setRemoteStartStopEnabled(boolean enabled) {
+        NordicFtmsPreferences.setRemoteStartStopEnabled(this, enabled);
+        logger.info(this, "ui_toggle_remote_start_stop", "Remote start/stop set to " + enabled);
     }
 
     private void renderSnapshot(ServiceStatusSnapshot snapshot) {

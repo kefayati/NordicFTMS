@@ -6,6 +6,10 @@ NordicFTMS is an Android app that runs on your iFit-enabled treadmill, bike, or 
 
 For rowing machines, see [NordicRower](https://github.com/mikepugh/NordicRower), our separate app for compatible NordicTrack/ProForm rower consoles.
 
+## Safety
+
+Remote workout start/stop over FTMS is **experimental and off by default**. When enabled, a connected app can start, pause, or stop the belt without anyone touching the console. Enable it only if you accept that risk, and keep the belt area clear. The console and its safety key remain the stop of record. See [SAFETY.md](SAFETY.md) before use.
+
 ## Support
 
 If you found NordicFTMS useful and would like to support continued development
@@ -16,7 +20,7 @@ If you found NordicFTMS useful and would like to support continued development
 
 ## How It Works
 
-NordicFTMS communicates with the machine hardware through the GlassOS gRPC interface running on the machine's own Android system. It reads live metrics (speed, incline, distance, cadence, watts) via gRPC streaming subscriptions and broadcasts them over BLE FTMS or DIRCON. It also receives control commands (set speed, set incline, set resistance) and forwards them to the hardware via gRPC.
+NordicFTMS communicates with the machine hardware through the GlassOS gRPC interface running on the machine's own Android system. It reads live metrics (speed, incline, distance, cadence, watts) via gRPC streaming subscriptions and broadcasts them over BLE FTMS or DIRCON. It also receives control commands (set speed, set incline, set resistance) and forwards them to the hardware via gRPC. Optional remote start/stop commands are disabled unless you enable them in the app (see [SAFETY.md](SAFETY.md)).
 
 ## Features
 
